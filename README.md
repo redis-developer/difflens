@@ -13,8 +13,10 @@ you only configure triggers and permissions, then call this repository’s
 public reusable workflows with `uses:`. These shared workflows handle
 collection, reporting and approvals.
 
-- **Collect** compares the PR’s target branch with the proposed merge. It runs
-  checks from your default branch with read-only permissions.
+- **Collect** runs checks from your default branch with read-only permissions.
+  Each check compares the PR’s target branch with the proposed merge and
+  writes one JSON file describing the changes. Guardrails validates the
+  results and combines them into a single report.
 - **Review** verifies the report, shows the findings in one PR comment and
   updates a single commit status as maintainers make decisions.
 
@@ -98,6 +100,10 @@ Guardrails calls the executable with three paths, in this order.
 ```text
 guardrails/python-support/run <base-dir> <merged-dir> <output-file>
 ```
+
+Each check decides how to compare the two directories. For example, a check
+can read `requires-python` directly from each version of `pyproject.toml`,
+or use an external tool to generate and compare two text reports.
 
 Treat both directories as untrusted data. Avoid executing PR code from a check.
 Keep secrets and personal data out of findings and logs, which are visible
