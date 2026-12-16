@@ -1,0 +1,26 @@
+name: Guardrails tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Exercise the bundled action before checkout, with no write permissions.
+      - name: Verify action resolution
+        if: github.event_name == 'pull_request' && github.run_attempt == '1'
+        uses: $/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          stage: route
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests

@@ -1,0 +1,82 @@
+name: Shared Guardrails review
+on:
+  workflow_call:
+    inputs:
+      trusted_targets:
+        description: Additional trusted target branches, comma separated
+        type: string
+        default: ''
+      approved_collector_blob:
+        description: Exact Git blob of a pre-reviewed collector caller during rollout
+        type: string
+        default: ''
+env:
+  TRUSTED_TARGETS: ${{ inputs.trusted_targets }}
+  APPROVED_COLLECTOR_BLOB: ${{ inputs.approved_collector_blob }}
+permissions: {}
+jobs:
+  route:
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: read
+      contents: read
+    outputs:
+      prs: ${{ steps.route.outputs.prs }}
+    steps:
+      # $/ resolves to the trusted workflow revision, independent of the caller's checkout.
+      - id: route
+        uses: $/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          stage: route
+  review:
+    needs: route
+    # Comment edits already identify one PR. Still acquire the same per-PR lock.
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        github.event.action == 'edited' && github.event.sender.type == 'User' &&
+        github.event.comment.user.login == 'github-actions[bot]') ||
+        (needs.route.result == 'success' && needs.route.outputs.prs != '' &&
+        needs.route.outputs.prs != '[]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(github.event_name == 'issue_comment' && format('[{0}]', github.event.issue.number) || needs.route.outputs.prs || '[]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Collection, checkbox, and base updates acquire the same lock for one PR.
+    concurrency:
+      group: guardrails-review-pr-${{ matrix.pr }}
+      queue: max
+    env:
+      GUARDRAILS_PR: ${{ matrix.pr }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - id: prepare
+        uses: $/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          stage: prepare
+      - if: steps.prepare.outputs.state != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ steps.prepare.outputs.state }}
+          path: ${{ runner.temp }}/guardrails-state/state.json
+          if-no-files-found: error
+          retention-days: 30
+      - if: steps.prepare.outputs.state != ''
+        uses: $/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          stage: apply

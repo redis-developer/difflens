@@ -1,0 +1,70 @@
+name: Shared Guardrails collection
+on: workflow_call
+permissions: {}
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      preflight: ${{ steps.collect.outputs.preflight }}
+    steps:
+      # An attempt is never a fresh merge candidate. Start a new PR event instead.
+      - if: github.run_attempt != '1'
+        run: |
+          echo "::error::Edit the PR description to collect a fresh report."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      # The policy and adapter code come from the trusted default branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          path: policy
+          persist-credentials: false
+      # $/ loads this workflow's own action at the SHA pinned by the client.
+      - id: collect
+        uses: $/
+        with:
+          stage: collect
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: guardrails-report
+          path: |
+            report/report.json
+            report/candidate.json
+          if-no-files-found: error
+          retention-days: 30
+  # Proposed installation code has no access to the enforcing job's output.
+  preflight:
+    needs: collect
+    if: needs.collect.outputs.preflight == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: $/
+        with:
+          stage: preflight

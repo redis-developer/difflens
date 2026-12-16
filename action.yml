@@ -1,0 +1,42 @@
+name: Redis Client Guardrails
+description: Run the stage selected by a pinned reusable workflow
+inputs:
+  stage:
+    description: collect, preflight, route, prepare or apply
+    required: true
+outputs:
+  preflight:
+    description: Whether the candidate changes adapter installation
+    value: ${{ steps.collect.outputs.preflight }}
+  prs:
+    description: PR numbers whose review jobs should run
+    value: ${{ steps.review.outputs.prs }}
+  state:
+    description: Name of the authenticated decision state to preserve
+    value: ${{ steps.review.outputs.state }}
+runs:
+  using: composite
+  steps:
+    - id: collect
+      if: inputs.stage == 'collect'
+      shell: bash
+      env:
+        TOOL: ${{ github.action_path }}
+      run: python3 "$TOOL/collector.py" base candidate report --policy policy --capture
+    # Proposed adapters execute only on a separate read-only runner.
+    - if: inputs.stage == 'preflight'
+      shell: bash
+      env:
+        TOOL: ${{ github.action_path }}
+      run: python3 "$TOOL/collector.py" base candidate report --preflight
+    - id: review
+      if: inputs.stage != 'collect' && inputs.stage != 'preflight'
+      shell: bash
+      env:
+        TOOL: ${{ github.action_path }}
+        STAGE: ${{ inputs.stage }}
+      run: |
+        case "$STAGE" in
+          route|prepare|apply) python3 "$TOOL/review.py" "$STAGE" ;;
+          *) echo "Unknown Guardrails stage" >&2; exit 1 ;;
+        esac
