@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+import json, sys
+
+base, merged, output = sys.argv[1:]
+
+def read(directory):
+    deps = {}
+    for line in open(f"{directory}/requirements.txt"):
+        line = line.strip()
+        if line and not line.startswith("#"):
+            name, _, version = line.partition("==")
+            deps[name] = version
+    return deps
+
+before, after = read(base), read(merged)
+diff = []
+for name in sorted(before.keys() | after.keys()):
+    old, new = before.get(name), after.get(name)
+    if old != new:
+        action = "add" if old is None else "remove" if new is None else "modify"
+        diff.append({"entity": "dependency", "identity": name,
+                     "action": action, "before": old, "after": new})
+
+result = "needs_review" if diff else "pass"
+json.dump({"name": "dependencies", "result": result, "diff": diff}, open(output, "w"))

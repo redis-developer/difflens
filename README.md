@@ -1,26 +1,200 @@
-# Redis Client Guardrails
+# DiffLens
 
 > [!WARNING]
 > **Experimental.** The workflows, check format and approval behavior may change
 > or be removed without notice. We make no commitment to maintain the current
 > implementation or preserve backward compatibility.
 
-Redis Client Guardrails flags PR changes that need a maintainer’s review, such
-as a new dependency or a change to supported Python versions.
+## What is this?
 
-Your client supplies the checks. In the client’s two GitHub Actions files,
-you only configure triggers and permissions, then call this repository’s
-public reusable workflows with `uses:`. These shared workflows handle
-collection, reporting and approvals.
+DiffLens is a guardrails runner for GitHub pull requests. A guardrail is a
+rule about something that shouldn’t change without someone noticing, such as
+your dependencies or the language versions you support. 
+You write each rule
+as a small check: a script that compares your project before and after a PR
+and reports what differs. 
+DiffLens runs your checks on every PR. If nothing
+differs, the PR passes. If something does, DiffLens posts the difference as a
+PR comment, and a maintainer must approve or reject it before the required
+status turns green. Once a maintainer approves a change, later commits in the
+same PR don’t ask again unless that change itself changes. It works for any
+project on GitHub and needs no Redis software.
+
+[Set up a repository](#set-up-a-repository) · [Add a check](#add-a-check) · [Review a PR](#review-a-pr)
+
+```mermaid
+flowchart LR
+    PR["Pull request opened or updated"] --> B
+    PR --> M
+    subgraph Collect ["Step 1: collect (read-only)"]
+        B["Target branch (before)"] --> C["Your check scripts"]
+        M["Proposed merge (after)"] --> C
+        C --> D["Findings: added, removed or modified"]
+    end
+    D --> Q{"Any findings?"}
+    Q -->|no| Pass["Status: passed"]
+    Q -->|yes| Comment["Step 2: bot comments on the PR with each diff"]
+    Comment --> Maint["Maintainer clicks Approve or Reject per check"]
+    Maint --> All{"All decided?"}
+    All -->|all approved| Pass
+    All -->|any rejected| Fail["Status: failed"]
+    All -->|some pending| Wait["Status: pending"]
+```
+
+The status check is what you mark as required in branch protection, so a PR
+with an undecided or rejected finding can’t merge.
+
+### Approvals carry over to new commits
+
+Each approval is tied to a fingerprint of the exact findings (plus the repo,
+PR and target branch). When you push another commit, the checks run again.
+If a check reports the same findings as before, the earlier approval is
+reused. If the findings differ in any way, the maintainer is asked again.
+Rejections are never reused.
+
+```mermaid
+sequenceDiagram
+    participant A as Author
+    participant G as DiffLens
+    participant M as Maintainer
+    A->>G: Commit 1 adds a dependency
+    G->>M: Finding: dependency added
+    M->>G: Approve
+    G-->>A: Status passed
+    A->>G: Commit 2 fixes a typo, same dependency change
+    G-->>A: Same findings, approval reused, status passed
+    A->>G: Commit 3 changes the dependency version
+    G->>M: Findings differ, new decision needed
+    M->>G: Approve
+    G-->>A: Status passed
+```
+
+### What a check is
+
+DiffLens itself knows nothing about dependencies, Python versions or any
+other topic. It only runs your checks and handles the review. A check is any
+executable file (a script in any language) that follows one small contract.
+
+```mermaid
+flowchart LR
+    G["DiffLens"] -->|"runs with 3 arguments"| S["Your check"]
+    S -->|"reads"| B["base-dir: target branch checkout"]
+    S -->|"reads"| M["merged-dir: proposed merge checkout"]
+    S -->|"writes JSON"| O["output-file"]
+    O --> G
+```
+
+**Input.** The runner starts the executable with three paths, in this order:
+
+```text
+<your-check> <base-dir> <merged-dir> <output-file>
+```
+
+- `base-dir` is a checkout of the target branch (the "before").
+- `merged-dir` is a checkout of the PR merged into it (the "after").
+- `output-file` is where the check writes its answer.
+
+Treat both directories as untrusted data. Don’t run code from them.
+
+**Output.** The check writes one JSON object to `output-file` and exits with
+code `0`, whether it found something or not:
+
+| Field | Meaning |
+|---|---|
+| `name` | The check’s name, the same key you registered it under |
+| `result` | `"pass"` if before and after are equivalent, `"needs_review"` if a human should look |
+| `diff` | The list of differences. Empty when the result is `pass` |
+
+Each entry in `diff` describes one difference:
+
+| Field | Meaning |
+|---|---|
+| `entity` | The kind of thing that changed, such as `"dependency"` |
+| `identity` | Which one, such as `"requests"`. Each `entity` and `identity` pair appears once |
+| `action` | `"add"`, `"remove"` or `"modify"` |
+| `before` | The old value, or `null` for an `add` |
+| `after` | The new value, or `null` for a `remove` |
+
+**What counts as a difference is entirely up to the check.** DiffLens never
+looks at your files, only at this JSON. If the check crashes or writes
+invalid JSON, collection fails and nobody can approve the PR until it’s fixed.
+
+### Example: "no dependency changes without sign-off"
+
+Say you want a maintainer to look at every PR that touches `requirements.txt`.
+
+**1. Write the check.** It’s an executable that follows the contract above,
+marked executable with `chmod +x`, and does four things:
+
+1. It takes the three paths from the command line.
+2. `read()` parses `requirements.txt` in a directory into a
+   `{package: version}` dictionary, skipping blank lines and comments.
+3. It reads that file from `base-dir` (before) and from `merged-dir` (after).
+4. For every package whose version differs, it records an `add` (only in
+   after), a `remove` (only in before) or a `modify` (in both with different
+   versions). It then writes `needs_review` if it recorded anything and
+   `pass` otherwise.
+
+The full script is [`examples/dependencies/run`](examples/dependencies/run).
+Copy it to `guardrails/dependencies/run` in your repository.
+
+**2. Register it** in `.github/guardrails.json`:
+
+```json
+{"dependencies": "guardrails/dependencies/run"}
+```
+
+**3. Open a PR** that bumps `requests` from 2.31.0 to 2.32.0 and adds `rich`.
+The check sees these two files:
+
+| Target branch (before) | Proposed merge (after) |
+|---|---|
+| `requests==2.31.0`<br/>`flask==3.0.0` | `requests==2.32.0`<br/>`flask==3.0.0`<br/>`rich==13.7.0` |
+
+It writes this result:
+
+```json
+{"name": "dependencies", "result": "needs_review", "diff": [
+  {"entity": "dependency", "identity": "requests", "action": "modify",
+   "before": "2.31.0", "after": "2.32.0"},
+  {"entity": "dependency", "identity": "rich", "action": "add",
+   "before": null, "after": "13.7.0"}
+]}
+```
+
+**4. The bot comments** on the PR, with the diff under a collapsed section:
+
+```diff
+- dependency "requests": "2.31.0"
++ dependency "requests": "2.32.0"
++ dependency "rich": "13.7.0"
+```
+
+Below it are **Approve** and **Reject** boxes for the `dependencies` check.
+The status stays pending. A maintainer ticks **Approve** and the status turns green.
+
+**5. The author keeps pushing.**
+
+- A commit that only fixes a typo in the docs leaves `requirements.txt`
+  alone. The check reports the same two findings, so the approval is reused
+  and nobody is asked again.
+- A commit that changes `rich` to 13.8.0 produces a different finding. The
+  old approval no longer matches, the status goes back to pending, and a
+  maintainer has to decide again.
+- A PR that doesn’t touch dependencies reports `"result": "pass"` and gets a
+  green status with no human involved.
+
+## Set up a repository
+
+You supply the checks. In your repository’s two GitHub Actions files, you only
+configure triggers and permissions, then call this repository’s public
+reusable workflows with `uses:`. These shared workflows handle collection,
+reporting and approvals.
 
 - **Collect** compares the PR’s target branch with the proposed merge. It runs
   checks from your default branch with read-only permissions.
 - **Review** verifies the report, shows the findings in one PR comment and
   updates a single commit status as maintainers make decisions.
-
-[Set up a repository](#set-up-a-repository) · [Add a check](#add-a-check) · [Review a PR](#review-a-pr)
-
-## Set up a repository
 
 1. On GitHub.com, allow your client to use this repository’s workflows and
    add the two files below at the exact paths shown. Replace `main` with your
@@ -93,7 +267,7 @@ could use this entry.
 {"python-support": "guardrails/python-support/run"}
 ```
 
-Guardrails calls the executable with three paths, in this order.
+DiffLens calls the executable with three paths, in this order.
 
 ```text
 guardrails/python-support/run <base-dir> <merged-dir> <output-file>
@@ -139,7 +313,7 @@ a reviewer with the `admin` or `maintain` role can decide in the PR.
 
 The status stays pending until every flagged check has a decision. It then
 passes if all were approved and fails if any were rejected. Each new commit
-triggers fresh checks. Guardrails can reuse valid approvals for unchanged
+triggers fresh checks. DiffLens can reuse valid approvals for unchanged
 findings and context. Rejections require a new decision.
 
 <details>
@@ -149,12 +323,12 @@ findings and context. Rejections require a new decision.
   For stacked PRs, merge the parent first, then retarget and update the child.
 - **Target branch changed** — update or rebase the PR branch to collect fresh results.
 - **Interrupted run** — edit the PR description to start a new collection.
-  Guardrails rejects GitHub’s **Re-run** action.
+  DiffLens rejects GitHub’s **Re-run** action.
 
 </details>
 
 <details>
-<summary>How do I upgrade Guardrails?</summary>
+<summary>How do I upgrade DiffLens?</summary>
 
 1. Prepare the new `collect.yml` locally. Review it and run
    `git hash-object .github/workflows/collect.yml` to get its exact file hash.
