@@ -1,4 +1,4 @@
-"""Canonical PR comments and deterministic decisions for validated Guardrail reports."""
+"""Canonical PR comments and deterministic decisions for validated DiffLens reports."""
 
 import hashlib
 import json
@@ -58,7 +58,7 @@ def render(state):
     url = f"https://github.com/{_identifier(owner)}/{_identifier(repo)}/actions/runs/{int(state['run'])}"
     rows = _review_rows(state)
     lines = [
-        "## Redis Client Guardrails",
+        "## DiffLens",
         "",
         f"[Full report and collection log]({url}) · Commit `{_identifier(state['head'])[:12]}`",
         "",
@@ -91,7 +91,7 @@ def render(state):
         if shown < count:
             lines.append(
                 f"Showing {shown} of {count}. Full diff in the report linked above. "
-                "Your decision covers all changes in this Guardrail.\n"
+                "Your decision covers all changes in this guardrail.\n"
             )
         if state.get("preview"):
             continue

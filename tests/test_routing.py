@@ -10,7 +10,7 @@ class ReviewRoutingTests(unittest.TestCase):
         self.assertEqual(affected_prs(Mock(), "issue_comment", {"issue": {"number": 12}}), [])
 
     def test_fork_publication_rechecks_ownership_after_waiting_for_a_lock(self):
-        api = Mock(repo="org/client")
+        api = Mock(repo="org/project")
         fork = {"id": 42, "owner": {"login": "contributor"}}
         api.run.return_value = {
             "path": ".github/workflows/collect.yml",

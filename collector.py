@@ -1,4 +1,4 @@
-"""Run registered Guardrails from an explicit policy checkout and combine their results."""
+"""Collect DiffLens results by running registered guardrails from a policy checkout."""
 
 import argparse
 import hashlib
@@ -66,10 +66,10 @@ def load_registry(base):
         raise ValueError("Registry cannot be a symlink")
     registry = read_json(registry_path)
     if not isinstance(registry, dict) or not 1 <= len(registry) <= 32:
-        raise ValueError("Register between one and 32 Guardrails")
+        raise ValueError("Register between one and 32 guardrails")
     for name, command in registry.items():
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
-            raise ValueError("Invalid registered Guardrail name")
+            raise ValueError("Invalid registered guardrail name")
         if not isinstance(command, str) or not command.strip():
             raise ValueError(f"Missing command for {name}")
         path = Path(command)
@@ -90,7 +90,7 @@ def load_registry(base):
 def _validate_row(row):
     """Check result consistency and require one transition per entity and identity."""
     if not isinstance(row, dict) or set(row) != {"name", "result", "diff"}:
-        raise ValueError("Invalid Guardrail result fields")
+        raise ValueError("Invalid guardrail result fields")
     name, result, diff = row["name"], row["result"], row["diff"]
     if not isinstance(name, str) or not isinstance(diff, list):
         raise ValueError("A result requires a name and a findings array")
@@ -142,10 +142,10 @@ def validate_report(report, registry):
         row = _validate_row(item)
         name = row["name"]
         if name not in registry or name in rows:
-            raise ValueError(f"Unexpected or duplicate Guardrail: {name}")
+            raise ValueError(f"Unexpected or duplicate guardrail: {name}")
         rows[name] = row
     if not registry or rows.keys() != set(registry):
-        raise ValueError("Missing registered Guardrail results")
+        raise ValueError("Missing registered guardrail results")
     return {"checks": [rows[name] for name in sorted(rows)]}
 
 
@@ -157,15 +157,11 @@ def _copy_input(source, destination):
             raise ValueError("Symlink leaves its checkout")
 
 
-def _self_tests(work, name, command, env):
-    """Run client-provided tests only in the separate installation job."""
+def _self_tests(work, command, env):
+    """Run the optional test executable next to a guardrail's run command."""
     test = (work / command).parent / "test"
     if Path(command).name == "run" and test.is_file():
         subprocess.run([test], cwd=work, env=env, check=True, timeout=TIMEOUT_SECONDS)
-    legacy = work / "tests" / f"test_{name.replace('-', '_')}.py"
-    if legacy.is_file():
-        unittest = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", legacy.name]
-        subprocess.run(unittest, cwd=work, env=env, check=True, timeout=TIMEOUT_SECONDS)
 
 
 def _run_adapter(name, command, base, candidate, policy, *, preflight):
@@ -188,7 +184,7 @@ def _run_adapter(name, command, base, candidate, policy, *, preflight):
         if not isinstance(row, dict) or row.get("name") != name:
             raise ValueError(f"Expected {name}'s result file")
         if preflight:
-            _self_tests(work, name, command, env)
+            _self_tests(work, command, env)
         return row
 
 
@@ -246,10 +242,10 @@ def capture_candidate(base, candidate, policy, toolchains):
 def _needs_preflight(candidate, registry):
     """Only schedule the separate, untrusted installation job for changes to guardrails."""
     paths = {".github/guardrails.json", "guardrails", *registry.values()}
-    for name, cmd in registry.items():
-        paths.add(f"tests/test_{name.replace('-', '_')}.py")
-        if Path(cmd).name == "run":
-            paths.add(str(Path(cmd).parent))
+    for command in registry.values():
+        path = Path(command)
+        if path.name == "run":
+            paths.add(str(path.parent))
     return bool(_git(candidate, "diff", "--name-only", "HEAD^1", "HEAD", "--", *sorted(paths)))
 
 
@@ -301,4 +297,4 @@ if __name__ == "__main__":
             capture=args.capture,
         )
     except (OSError, ValueError, subprocess.SubprocessError, RecursionError) as error:
-        sys.exit(f"Guardrail collection failed: {error}")
+        sys.exit(f"DiffLens collection failed: {error}")

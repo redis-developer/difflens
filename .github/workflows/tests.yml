@@ -1,4 +1,4 @@
-name: Guardrails tests
+name: DiffLens Tests
 on:
   pull_request:
   push:

@@ -58,7 +58,9 @@ class CollectorTests(unittest.TestCase):
             [{"name": "deps", "result": "pass", "diff": []}],
         )
         self.adapter("pass")
-        self.assertNotEqual(self.run_collector().returncode, 0)
+        failed = self.run_collector()
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("DiffLens collection failed", failed.stderr)
         self.assertFalse((self.output / "report.json").exists())
 
     def test_invalid_result_cannot_be_published(self):

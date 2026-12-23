@@ -7,18 +7,17 @@
 
 ## What is this?
 
-DiffLens is a guardrails runner for GitHub pull requests. A guardrail is a
-rule about something that shouldn’t change without someone noticing, such as
-your dependencies or the language versions you support. 
-You write each rule
-as a small check: a script that compares your project before and after a PR
-and reports what differs. 
-DiffLens runs your checks on every PR. If nothing
-differs, the PR passes. If something does, DiffLens posts the difference as a
-PR comment, and a maintainer must approve or reject it before the required
-status turns green. Once a maintainer approves a change, later commits in the
-same PR don’t ask again unless that change itself changes. It works for any
-project on GitHub and needs no Redis software.
+DiffLens is a reusable GitHub Actions framework for adding guardrails to
+pull requests in any repository. A guardrail is a check for something that
+shouldn’t change without someone noticing, such as your dependencies or the
+language versions you support. You write a small script in any language that
+compares your project before and after a PR and reports what differs.
+
+DiffLens runs your checks on every PR. If nothing differs, the PR passes.
+Otherwise, DiffLens posts the differences in a PR comment. A maintainer can
+approve or reject each check. The required `DiffLens` status turns green
+once all flagged checks are approved. Later commits in the same PR can reuse
+approvals for unchanged findings.
 
 [Set up a repository](#set-up-a-repository) · [Add a check](#add-a-check) · [Review a PR](#review-a-pr)
 
@@ -46,11 +45,11 @@ with an undecided or rejected finding can’t merge.
 
 ### Approvals carry over to new commits
 
-Each approval is tied to a fingerprint of the exact findings (plus the repo,
-PR and target branch). When you push another commit, the checks run again.
-If a check reports the same findings as before, the earlier approval is
-reused. If the findings differ in any way, the maintainer is asked again.
-Rejections are never reused.
+Each approval is tied to a fingerprint of the findings, repository, PR,
+target branch, check code, runtime and review policy. When you push another
+commit, the checks run again. DiffLens can reuse an approval if the fingerprint
+matches, the decision receipt is available and the reviewer still has permission.
+Changed findings need a new decision. Rejections are never reused.
 
 ```mermaid
 sequenceDiagram
@@ -121,14 +120,20 @@ invalid JSON, collection fails and nobody can approve the PR until it’s fixed.
 
 ### Example: "no dependency changes without sign-off"
 
-Say you want a maintainer to look at every PR that touches `requirements.txt`.
+Say you want a maintainer to review changes to the versions pinned in `requirements.txt`.
+
+This example accepts one exact pin per line, such as `requests==2.32.0`.
+Versions must contain only digits separated by dots. Blank lines and full-line
+comments are ignored. Package names are case-insensitive, and runs of `-`, `_`
+or `.` count as a single hyphen. Duplicate names in either file fail collection,
+as do unsupported formats such as version ranges, extras, environment markers,
+inline comments and includes.
 
 **1. Write the check.** It’s an executable that follows the contract above,
 marked executable with `chmod +x`, and does four things:
 
 1. It takes the three paths from the command line.
-2. `read()` parses `requirements.txt` in a directory into a
-   `{package: version}` dictionary, skipping blank lines and comments.
+2. `read()` validates each pin and builds a `{package: version}` dictionary.
 3. It reads that file from `base-dir` (before) and from `merged-dir` (after).
 4. For every package whose version differs, it records an `add` (only in
    after), a `remove` (only in before) or a `modify` (in both with different
@@ -162,7 +167,7 @@ It writes this result:
 ]}
 ```
 
-**4. The bot comments** on the PR, with the diff under a collapsed section:
+**4. The bot posts a DiffLens comment** on the PR with the diff in a collapsed section.
 
 ```diff
 - dependency "requests": "2.31.0"
@@ -196,7 +201,7 @@ reporting and approvals.
 - **Review** verifies the report, shows the findings in one PR comment and
   updates a single commit status as maintainers make decisions.
 
-1. On GitHub.com, allow your client to use this repository’s workflows and
+1. On GitHub.com, allow your repository to use the DiffLens workflows and
    add the two files below at the exact paths shown. Replace `main` with your
    default branch. Choose a reviewed public release and replace both
    `FULL_COMMIT_SHA` placeholders with its 40-character commit SHA.
@@ -204,17 +209,17 @@ reporting and approvals.
 2. [Add your first check](#add-a-check) and merge the setup into the default branch.
    The first setup PR may fail collection until the registry exists there.
 3. Open a test PR against that branch. Once the status appears, [configure branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule).
-   Require `Redis Client Guardrails` from GitHub Actions and an
+   Require `DiffLens` from GitHub Actions and an
    up-to-date branch. Restrict bypass and protect all workflows that can write
    statuses. They share the GitHub Actions identity.
 
 <details>
-<summary>Show the two client workflow files</summary>
+<summary>Show the two workflow files for your repository</summary>
 
 **`.github/workflows/collect.yml`** runs the shared collector on PR events.
 
 ```yaml
-name: Guardrails collection
+name: DiffLens Collection
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -222,7 +227,7 @@ permissions:
   contents: read
 jobs:
   collect:
-    uses: redis-developer/redis-client-guardrails/.github/workflows/collect.yml@FULL_COMMIT_SHA
+    uses: redis-developer/difflens/.github/workflows/collect.yml@FULL_COMMIT_SHA
 ```
 
 **`.github/workflows/review.yml`** calls the shared reviewer when collection
@@ -230,10 +235,10 @@ finishes, a comment is edited or the default branch advances. Keep
 `workflow_run.workflows` in sync with the collection workflow’s `name`.
 
 ```yaml
-name: Guardrails review
+name: DiffLens Review
 on:
   workflow_run:
-    workflows: ["Guardrails collection"]
+    workflows: ["DiffLens Collection"]
     types: [completed]
   issue_comment:
     types: [edited]
@@ -247,7 +252,7 @@ jobs:
       actions: read
       pull-requests: write
       statuses: write
-    uses: redis-developer/redis-client-guardrails/.github/workflows/review.yml@FULL_COMMIT_SHA
+    uses: redis-developer/difflens/.github/workflows/review.yml@FULL_COMMIT_SHA
 ```
 
 </details>
@@ -305,7 +310,7 @@ push again. Reviewers can’t approve a collection failure.
 Clean PRs against trusted branches pass automatically. If a check flags changes,
 a reviewer with the `admin` or `maintain` role can decide in the PR.
 
-1. Open the latest bot comment and expand each diff.
+1. Open the latest **DiffLens** bot comment and expand each diff.
 2. Select **Approve** or **Reject** for each flagged check, one box at a time.
    **Approve all remaining changes** covers only the undecided checks.
 3. Wait for the bot to confirm each choice. Each click runs a short verification
@@ -334,8 +339,8 @@ findings and context. Rejections require a new decision.
    `git hash-object .github/workflows/collect.yml` to get its exact file hash.
 2. In the first PR, update only `review.yml`. Pin the new release and set
    `jobs.review.with.approved_collector_blob` to that hash. Merge into the default branch.
-3. In a second PR, commit the reviewed `collect.yml` and remove the temporary
-   `approved_collector_blob` setting from `review.yml`.
+3. In a second PR, commit the exact reviewed `collect.yml` pinned to the same
+   release and remove `approved_collector_blob` from `review.yml`.
 
 </details>
 

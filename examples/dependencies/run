@@ -1,16 +1,29 @@
 #!/usr/bin/env python3
-import json, sys
+import json
+import re
+import sys
 
+PIN = re.compile(r"([A-Za-z0-9]+(?:[-_.]+[A-Za-z0-9]+)*)==([0-9]+(?:\.[0-9]+)*)")
 base, merged, output = sys.argv[1:]
+
 
 def read(directory):
     deps = {}
-    for line in open(f"{directory}/requirements.txt"):
-        line = line.strip()
-        if line and not line.startswith("#"):
-            name, _, version = line.partition("==")
+    with open(f"{directory}/requirements.txt", encoding="utf-8") as pins:
+        for number, line in enumerate(pins, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            pin = PIN.fullmatch(line)
+            if not pin:
+                sys.exit(f"{pins.name}:{number}: expected a simple pin such as requests==2.32.0")
+            name, version = pin.groups()
+            name = re.sub(r"[-_.]+", "-", name.lower())
+            if name in deps:
+                sys.exit(f"{pins.name}:{number}: duplicate package {name}")
             deps[name] = version
     return deps
+
 
 before, after = read(base), read(merged)
 diff = []
@@ -18,8 +31,16 @@ for name in sorted(before.keys() | after.keys()):
     old, new = before.get(name), after.get(name)
     if old != new:
         action = "add" if old is None else "remove" if new is None else "modify"
-        diff.append({"entity": "dependency", "identity": name,
-                     "action": action, "before": old, "after": new})
+        diff.append(
+            {
+                "entity": "dependency",
+                "identity": name,
+                "action": action,
+                "before": old,
+                "after": new,
+            }
+        )
 
 result = "needs_review" if diff else "pass"
-json.dump({"name": "dependencies", "result": result, "diff": diff}, open(output, "w"))
+with open(output, "w", encoding="utf-8") as report:
+    json.dump({"name": "dependencies", "result": result, "diff": diff}, report)

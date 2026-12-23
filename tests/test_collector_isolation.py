@@ -107,26 +107,30 @@ assert Path(os.environ['HOME']).is_dir()
         self.adapter(self.candidate, "first/run", output="invalid JSON")
         self.assertNotEqual(self.cli("--preflight").returncode, 0)
         self.adapter(self.candidate, "first/run")
+        self.assertEqual(self.cli("--preflight").returncode, 0)
+        self.assertFalse((self.output / "report.json").exists())
         test = self.candidate / "guardrails/first/test"
         test.write_text("#!/bin/sh\nexit 1\n")
         test.chmod(0o755)
         self.assertNotEqual(self.cli("--preflight").returncode, 0)
-        test.write_text("#!/bin/sh\nexit 0\n")
-        self.assertEqual(self.cli("--preflight").returncode, 0)
-        self.assertFalse((self.output / "report.json").exists())
 
-    def test_legacy_client_tests_run_during_preflight_only(self):
-        self.adapter(self.base)
-        self.adapter(self.candidate)
-        tests = self.candidate / "tests"
-        tests.mkdir()
-        (tests / "test_first.py").write_text("raise SystemExit(7)")
-        self.assertEqual(self.cli().returncode, 0)
-        self.assertNotEqual(self.cli("--preflight").returncode, 0)
-        (tests / "test_first.py").write_text(
-            "import unittest\nclass Good(unittest.TestCase):\n def test_me(self): pass\n"
-        )
-        self.assertEqual(self.cli("--preflight").returncode, 0)
+    def test_preflight_ignores_matching_application_tests(self):
+        for tree in (self.base, self.candidate):
+            self.registry(tree, {"first": "guardrails/first/run"})
+            test = self.adapter(tree, "first/run").with_name("test")
+            test.write_text("#!/bin/sh\necho 'guardrail test ran'\n")
+            test.chmod(0o755)
+            (tree / "tests").mkdir()
+            (tree / "tests/test_first.py").write_text(
+                "print('application test ran')\nraise SystemExit(7)\n"
+            )
+        result = self.cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("guardrail test ran", result.stdout)
+        result = self.cli("--preflight")
+        self.assertIn("guardrail test ran", result.stdout)
+        self.assertNotIn("application test ran", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_preflight_checks_capture_compatibility_of_the_interpreter(self):
         proposed = self.adapter(self.candidate)

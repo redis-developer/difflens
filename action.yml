@@ -1,5 +1,5 @@
-name: Redis Client Guardrails
-description: Run the stage selected by a pinned reusable workflow
+name: DiffLens
+description: Run the DiffLens collection or review stage selected by a pinned reusable workflow
 inputs:
   stage:
     description: collect, preflight, route, prepare or apply
@@ -38,5 +38,5 @@ runs:
       run: |
         case "$STAGE" in
           route|prepare|apply) python3 "$TOOL/review.py" "$STAGE" ;;
-          *) echo "Unknown Guardrails stage" >&2; exit 1 ;;
+          *) echo "Unknown DiffLens stage" >&2; exit 1 ;;
         esac

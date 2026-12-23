@@ -19,7 +19,7 @@ def sample_state():
         ],
     }
     return {
-        "repo": "example/client",
+        "repo": "example/project",
         "pr": 1,
         "head": "a" * 40,
         "base": "b" * 40,
@@ -91,7 +91,7 @@ class ReviewTests(unittest.TestCase):
         self.assertLess(body.index("</details>"), body.index("- [ ] Approve `dependencies`"))
         self.assertIn("- [ ] Approve `dependencies`", body)
         self.assertIn("- [ ] Reject", body)
-        self.assertIn("https://github.com/example/client/actions/runs/100", body)
+        self.assertIn("https://github.com/example/project/actions/runs/100", body)
 
     def test_bulk_choice_requires_exact_pending_set_of_the_current_report(self):
         state = sample_state()
@@ -129,6 +129,10 @@ class ReviewTests(unittest.TestCase):
         body = decisions.render(state)
         approve = body.replace("- [ ] Approve", "- [x] Approve")
         self.assertEqual(decisions.parse_edit(state, body, approve), ("dependencies", "approve"))
+        altered = body.replace("## DiffLens", "## Other")
+        self.assertIsNone(
+            decisions.parse_edit(state, altered, altered.replace("- [ ] Approve", "- [x] Approve"))
+        )
         self.assertEqual(
             decisions.parse_edit(state, body.replace("\n", "\r\n"), approve.replace("\n", "\r\n")),
             ("dependencies", "approve"),
@@ -262,7 +266,7 @@ class ReviewTests(unittest.TestCase):
         row["diff"].append({**row["diff"][0], "identity": "a", "after": {"min": "1", "max": "2"}})
 
         def digest(target="main", tool="v1"):
-            return decisions.fingerprint("owner/client", 2, target, row, {"adapter": tool})
+            return decisions.fingerprint("owner/project", 2, target, row, {"adapter": tool})
 
         original = digest()
         row["diff"].reverse()

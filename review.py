@@ -1,4 +1,4 @@
-"""Trusted side of Guardrails. Candidate paths and code never execute here."""
+"""Trusted review for DiffLens. Candidate paths and code never execute here."""
 
 import base64
 import hashlib
@@ -75,7 +75,7 @@ def current(api, state):
 
 def passed_on(base, policy):
     """Keep both exact revisions in the status so push jobs need no artifact reads."""
-    return f"Guardrails passed on base {base} with policy {policy}"
+    return f"DiffLens passed on base {base} with policy {policy}"
 
 
 def invalidate(api, number, expected=None):
@@ -109,7 +109,7 @@ def invalidate(api, number, expected=None):
 
 def state_from_collection(api, source, pr):
     """Bind the complete report to independently verified policy and candidate inputs."""
-    art = evidence.single_artifact(api, source["id"], "guardrails-report")
+    art = evidence.single_artifact(api, source["id"], evidence.REPORT_ARTIFACT)
     manifest = api.artifact(art, "candidate.json")
     require(
         manifest["pr"] == pr["number"]
@@ -251,7 +251,7 @@ def active_generation(api, state, *, final=False):
         return False
     try:
         source = api.run(state["run"])
-        art = evidence.single_artifact(api, state["run"], "guardrails-report")
+        art = evidence.single_artifact(api, state["run"], evidence.REPORT_ARTIFACT)
     except (NotFound, FileNotFoundError):
         hold(api, state, "Report unavailable. Edit the PR description to refresh.", failed=True)
         return False
@@ -394,11 +394,11 @@ def apply(api, state, event):
     if state["preview"]:
         message = "Preview only. Retarget to a trusted branch."
     elif result == "pending":
-        message = "Waiting for remaining Guardrail decisions. If stuck, edit the PR description."
+        message = "Waiting for remaining guardrail decisions. If stuck, edit the PR description."
     elif result == "success":
         message = passed_on(state["base"], state["policy"])
     else:
-        message = "A Guardrail was rejected"
+        message = "A guardrail was rejected"
     api.status(state, result, message)
 
     if result == "success":
@@ -422,12 +422,12 @@ def main(stage):
         with open(os.environ["GITHUB_OUTPUT"], "a") as dest:
             print(f"prs={json.dumps(affected_prs(api, event_name, event))}", file=dest)
         return
-    output = Path(os.environ["RUNNER_TEMP"]) / "guardrails-state" / "state.json"
+    output = Path(os.environ["RUNNER_TEMP"]) / evidence.STATE_PREFIX / "state.json"
     if stage == "apply":
         return apply(api, json.loads(output.read_text()), event)
 
-    require(stage == "prepare", "Unknown stage")
-    number = int(os.environ["GUARDRAILS_PR"])
+    require(stage == "prepare", "Unknown DiffLens stage")
+    number = int(os.environ["DIFFLENS_PR"])
     if event_name == "push":
         target = event["ref"].removeprefix("refs/heads/")
         require(target in trusted_targets(api), "Expected target push")
@@ -443,7 +443,7 @@ def main(stage):
         output.parent.mkdir(exist_ok=True)
         output.write_text(json.dumps(state))
         with open(os.environ["GITHUB_OUTPUT"], "a") as dest:
-            print(f"state=guardrails-state-{int(state['pr'])}", file=dest)
+            print(f"state={evidence.STATE_PREFIX}-{int(state['pr'])}", file=dest)
 
 
 if __name__ == "__main__":

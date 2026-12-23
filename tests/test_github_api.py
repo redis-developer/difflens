@@ -33,7 +33,7 @@ def bundle(**values):
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
-        self.api = github_api.GitHub("example/client")
+        self.api = github_api.GitHub("example/project")
         self.run_gh = self.enterContext(patch("github_api.subprocess.run"))
         self.sleep = self.enterContext(patch("time.sleep"))
 
@@ -128,6 +128,7 @@ class ApiTests(unittest.TestCase):
         self.run_gh.return_value = response()
         self.api.status(state, "pending", "Waiting")
         posted = json.loads(self.run_gh.call_args.kwargs["input"])
+        self.assertEqual(posted["context"], "DiffLens")
         self.assertEqual(posted["target_url"], self.api.run_url(6))
         self.run_gh.side_effect = [
             response(body=json.dumps([{"context": "another"}] * 100).encode()),

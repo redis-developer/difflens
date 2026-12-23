@@ -1,4 +1,4 @@
-name: Shared Guardrails review
+name: DiffLens Review
 on:
   workflow_call:
     inputs:
@@ -51,10 +51,10 @@ jobs:
     timeout-minutes: 10
     # Collection, checkbox, and base updates acquire the same lock for one PR.
     concurrency:
-      group: guardrails-review-pr-${{ matrix.pr }}
+      group: difflens-review-pr-${{ matrix.pr }}
       queue: max
     env:
-      GUARDRAILS_PR: ${{ matrix.pr }}
+      DIFFLENS_PR: ${{ matrix.pr }}
     permissions:
       actions: read
       contents: read
@@ -71,7 +71,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ steps.prepare.outputs.state }}
-          path: ${{ runner.temp }}/guardrails-state/state.json
+          path: ${{ runner.temp }}/difflens-state/state.json
           if-no-files-found: error
           retention-days: 30
       - if: steps.prepare.outputs.state != ''

@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode
 
 from collector import MAX_REPORT_BYTES, parse_json
 
-STATUS = "Redis Client Guardrails"
+STATUS = "DiffLens"
 MAX_ARTIFACT_BYTES = 2 * MAX_REPORT_BYTES
 
 
