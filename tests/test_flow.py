@@ -24,6 +24,7 @@ MAINTAINER = user("other", 81)
 WRITER = user("writer", 82)
 BOT = {"id": 41898282, "type": "Bot", "login": "github-actions[bot]"}
 REGISTRY = {"dependencies": "guards/dependencies", "api": "guards/api"}
+STATE_ARTIFACT = "difflens-state-1"
 
 
 def result(name):
@@ -45,7 +46,7 @@ def result(name):
 class GitHubRecords(GitHub):
     """Only the network layer is simulated; immutable artifacts return fresh JSON on every read."""
 
-    repo = "example/client"
+    repo = "example/project"
     default_branch = "main"
 
     def __init__(self):
@@ -205,7 +206,7 @@ class FlowTests(unittest.TestCase):
         }
         self.previous = api.pr["head"]["sha"]
         api.save(
-            run, "guardrails-report", {"candidate.json": manifest, "report.json": {"checks": rows}}
+            run, "difflens-report", {"candidate.json": manifest, "report.json": {"checks": rows}}
         )
         api.start_run(run + 1, "review", "workflow_run", BOT)
         return self.save_and_apply(
@@ -215,9 +216,7 @@ class FlowTests(unittest.TestCase):
     def save_and_apply(self, prepare, event):
         state = prepare(self.api, event)
         if state:
-            self.api.save(
-                int(os.environ["GITHUB_RUN_ID"]), "guardrails-state-1", {"state.json": state}
-            )
+            self.api.save(int(os.environ["GITHUB_RUN_ID"]), STATE_ARTIFACT, {"state.json": state})
             apply(self.api, state, event)
         return state
 
@@ -367,7 +366,7 @@ class FlowTests(unittest.TestCase):
         with patch.object(self, "save_and_apply", side_effect=lambda _, ev: events.append(ev)):
             self.choose(note, "api", "approve", ADMIN, 3)
             state = edit(self.api, events[0])
-            self.api.save(3, "guardrails-state-1", {"state.json": state})
+            self.api.save(3, STATE_ARTIFACT, {"state.json": state})
             self.choose(note, "dependencies", "reject", MAINTAINER, 4)
         os.environ["GITHUB_RUN_ID"] = "3"
         apply(self.api, state, events[0])
@@ -576,6 +575,7 @@ class FlowTests(unittest.TestCase):
     def test_one_rejection_waits_for_all_checks_and_keeps_per_editor_receipts(self):
         state = self.publish([result("dependencies"), result("api")])
         note = state["comment"]
+        self.assertEqual(self.api.notes[note]["body"].splitlines()[0], "## DiffLens")
         self.assertEqual(self.api.statuses[-1]["state"], "pending")
         self.assertEqual(self.api.notes[note]["body"].count("<details>"), 2)
         state = self.choose(note, "api", "reject", ADMIN, 3)
@@ -584,12 +584,13 @@ class FlowTests(unittest.TestCase):
         state = self.choose(note, "dependencies", "approve", MAINTAINER, 4)
         self.assertEqual(state["decisions"]["dependencies"]["id"], MAINTAINER["id"])
         self.assertEqual(self.api.statuses[-1]["state"], "failure")
+        self.assertEqual(self.api.statuses[-1]["description"], "A guardrail was rejected")
 
     def test_second_approval_preserves_first_when_newer_artifact_has_lower_id(self):
         note = self.publish([result("api"), result("dependencies")])["comment"]
         self.choose(note, "dependencies", "approve", ADMIN, 3)
         # Artifact IDs are opaque. A later upload can have a lower ID.
-        first, second = [a for a in self.api.artifacts if a["name"] == "guardrails-state-1"]
+        first, second = [a for a in self.api.artifacts if a["name"] == STATE_ARTIFACT]
         for artifact, new_id in ((first, 9002), (second, 9001)):
             self.api.files[new_id] = self.api.files.pop(artifact["id"])
             artifact["id"] = new_id
@@ -602,7 +603,7 @@ class FlowTests(unittest.TestCase):
         rows = [result("api"), result("dependencies")]
         note = self.publish(rows)["comment"]
         self.choose(note, "dependencies", "approve", ADMIN, 3)
-        first, second = [a for a in self.api.artifacts if a["name"] == "guardrails-state-1"]
+        first, second = [a for a in self.api.artifacts if a["name"] == STATE_ARTIFACT]
         second["created_at"] = first["created_at"]
         self.choose(note, "api", "approve", MAINTAINER, 4)
         self.assertEqual(self.api.statuses[-1]["state"], "success")
@@ -663,8 +664,14 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.api.statuses[-1]["state"], "failure")
 
     def test_clean_collection_marks_exact_head_success_without_creating_comment(self):
+        self.api.pr["base"]["sha"] = "b" * 40
         self.publish([{"name": name, "result": "pass", "diff": []} for name in REGISTRY])
         status = self.api.statuses[-1]
+        self.assertEqual(status["context"], "DiffLens")
+        self.assertEqual(
+            status["description"], f"DiffLens passed on base {'b' * 40} with policy {'b' * 40}"
+        )
+        self.assertEqual(status["target_url"], self.api.run_url(2) + "#difflens-1-1-1-1-state")
         self.assertEqual((status["state"], status["sha"]), ("success", self.api.pr["head"]["sha"]))
         self.assertEqual(self.api.notes, {})
 
@@ -777,7 +784,7 @@ class FlowTests(unittest.TestCase):
         with patch.object(self, "save_and_apply", side_effect=lambda _, ev: events.append(ev)):
             self.choose(note, "api", "approve", ADMIN, 3)
             state = edit(self.api, events[0])
-            self.api.save(3, "guardrails-state-1", {"state.json": state})
+            self.api.save(3, STATE_ARTIFACT, {"state.json": state})
             self.choose(note, "api", "reject", MAINTAINER, 4)
         os.environ["GITHUB_RUN_ID"] = "3"
         apply(self.api, state, events[0])

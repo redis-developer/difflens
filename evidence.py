@@ -11,6 +11,8 @@ from github_api import NotFound, TemporaryError
 
 BOT = 41898282
 REVIEW = ".github/workflows/review.yml"
+REPORT_ARTIFACT = "difflens-report"
+STATE_PREFIX = "difflens-state"
 
 
 class Pointer(NamedTuple):
@@ -24,7 +26,7 @@ class Pointer(NamedTuple):
     def url(self, api):
         """Keep the link clickable while recording the exact collection and writer."""
         tag = f"{self.pr}-{self.number}-{self.run}-{self.attempt}-{self.phase}"
-        return f"{api.run_url(self.writer)}#rcg-{tag}"
+        return f"{api.run_url(self.writer)}#difflens-{tag}"
 
 
 def pointer(api, status):
@@ -33,7 +35,7 @@ def pointer(api, status):
         return None
     prefix = re.escape(api.run_url(0)[:-1])
     match = re.fullmatch(
-        prefix + r"(\d+)#rcg-(\d+)-(\d+)-(\d+)-(\d+)-(state|collect|failed|retry-\d+)",
+        prefix + r"(\d+)#difflens-(\d+)-(\d+)-(\d+)-(\d+)-(state|collect|failed|retry-\d+)",
         status.get("target_url") or "",
     )
     if match:
@@ -87,7 +89,7 @@ def snapshot(api, pr, writer, actor_id=None):
             run["event"] != "issue_comment" or run["actor"]["id"] != actor_id
         ):
             return None
-        art = single_artifact(api, writer, f"guardrails-state-{pr}")
+        art = single_artifact(api, writer, f"{STATE_PREFIX}-{pr}")
         state = api.artifact(art, "state.json")
     except (FileNotFoundError, NotFound):
         return None

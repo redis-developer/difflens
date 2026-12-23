@@ -1,4 +1,4 @@
-name: Shared Guardrails collection
+name: DiffLens Collection
 on: workflow_call
 permissions: {}
 jobs:
@@ -32,14 +32,14 @@ jobs:
           ref: refs/heads/${{ github.event.repository.default_branch }}
           path: policy
           persist-credentials: false
-      # $/ loads this workflow's own action at the SHA pinned by the client.
+      # $/ loads this workflow's own action at the SHA pinned by the caller.
       - id: collect
         uses: $/
         with:
           stage: collect
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: guardrails-report
+          name: difflens-report
           path: |
             report/report.json
             report/candidate.json

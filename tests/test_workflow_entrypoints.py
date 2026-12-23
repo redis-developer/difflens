@@ -27,7 +27,7 @@ class WorkflowTests(unittest.TestCase):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
         root = Path(workspace.name)
-        self.state = root / "guardrails-state/state.json"
+        self.state = root / "difflens-state/state.json"
         self.event = root / "event"
         self.output = root / "output"
         os.environ.update(
@@ -35,7 +35,7 @@ class WorkflowTests(unittest.TestCase):
             RUNNER_TEMP=str(root),
             GITHUB_EVENT_PATH=str(self.event),
             GITHUB_OUTPUT=str(self.output),
-            GUARDRAILS_PR="1",
+            DIFFLENS_PR="1",
         )
         self.enterContext(patch.object(review, "GitHub", return_value=self.api))
         original = self.api.request
@@ -61,9 +61,9 @@ class WorkflowTests(unittest.TestCase):
         self.start(event, run)
         review.main("prepare")
         if self.state.exists():
-            self.assertIn("state=guardrails-state-1", self.output.read_text())
+            self.assertEqual(self.output.read_text().strip(), f"state={fixtures.STATE_ARTIFACT}")
             self.api.save(
-                run, "guardrails-state-1", {"state.json": json.loads(self.state.read_text())}
+                run, fixtures.STATE_ARTIFACT, {"state.json": json.loads(self.state.read_text())}
             )
             return True
         return False
@@ -101,7 +101,7 @@ class WorkflowTests(unittest.TestCase):
     def test_editor_cannot_decide_under_another_pr_lock(self):
         note = self.flow.publish(ONE)["comment"]
         self.start(self.click(note), 3)
-        os.environ["GUARDRAILS_PR"] = "2"
+        os.environ["DIFFLENS_PR"] = "2"
         previous = self.api.statuses.copy()
         with self.assertRaisesRegex(ValueError, "Wrong PR lock"):
             review.main("prepare")
@@ -126,7 +126,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(self.state.is_file())
             if uploaded:
                 self.api.save(
-                    run, "guardrails-state-1", {"state.json": json.loads(self.state.read_text())}
+                    run, fixtures.STATE_ARTIFACT, {"state.json": json.loads(self.state.read_text())}
                 )
             self.api.records[run]["conclusion"] = "cancelled"
             fresh = self.flow.publish(ONE, run + 1)
@@ -185,7 +185,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(self.flow.publish(ONE, 4)["decisions"])
 
     def test_fork_without_associations_routes_then_accepts_a_direct_edit(self):
-        fork = {"id": 321, "owner": {"login": "fork-owner"}, "full_name": "fork-owner/client"}
+        fork = {"id": 321, "owner": {"login": "fork-owner"}, "full_name": "fork-owner/project"}
         self.api.pr["head"]["repo"] = fork
         with patch.object(self.flow, "save_and_apply", side_effect=lambda _, ev: ev):
             event = self.flow.publish(ONE)
@@ -232,7 +232,7 @@ class CompositeActionTests(unittest.TestCase):
         # A local gh command serves the single read-only GET used by route.
         gh = root / "gh"
         gh.write_text("""#!/bin/sh
-test "$*" = 'api --include --method GET repos/example/client' || exit 1
+test "$*" = 'api --include --method GET repos/example/project' || exit 1
 printf 'HTTP/2.0 200 OK\\r\\n\\r\\n{"default_branch":"main"}'
 """)
         gh.chmod(0o755)
@@ -241,7 +241,7 @@ printf 'HTTP/2.0 200 OK\\r\\n\\r\\n{"default_branch":"main"}'
         env = dict(
             os.environ,
             TOOL=str(ROOT),
-            GITHUB_REPOSITORY="example/client",
+            GITHUB_REPOSITORY="example/project",
             GITHUB_SHA=fixture.m,
             GITHUB_RUN_ID="42",
             GITHUB_RUN_ATTEMPT="1",
@@ -271,12 +271,14 @@ printf 'HTTP/2.0 200 OK\\r\\n\\r\\n{"default_branch":"main"}'
         )
         # The fixture's parent disables its adapter. Enforcing still used trusted code.
         self.assertNotEqual(run(preflight, "preflight").returncode, 0)
-        self.assertNotEqual(run(review_shell, "unknown").returncode, 0)
+        unknown = run(review_shell, "unknown")
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertIn("Unknown DiffLens stage", unknown.stderr)
         env["GITHUB_EVENT_NAME"] = "workflow_run"
         event.write_text(
             json.dumps(
                 {
-                    "repository": {"full_name": "example/client"},
+                    "repository": {"full_name": "example/project"},
                     "workflow_run": {"id": 41, "pull_requests": [{"number": 17}]},
                 }
             )

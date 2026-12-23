@@ -49,7 +49,9 @@ from pathlib import Path
 base, candidate, output = map(Path, sys.argv[1:])
 before,after=( (tree/'pin').read_text() for tree in (base,candidate))
 finding=dict(entity='dep',identity='x',action='modify',before=before,after=after)
-output.write_text(json.dumps(dict(name='deps',result='needs_review',diff=[finding])))
+diff = [finding] if before != after else []
+result = 'needs_review' if diff else 'pass'
+output.write_text(json.dumps(dict(name='deps',result=result,diff=diff)))
 """)
         run.chmod(0o755)
         (self.policy / "pin").write_text("main")
@@ -85,7 +87,7 @@ output.write_text(json.dumps(dict(name='deps',result='needs_review',diff=[findin
         )
         env = dict(
             os.environ,
-            GITHUB_REPOSITORY="example/client",
+            GITHUB_REPOSITORY="example/project",
             GITHUB_EVENT_PATH="event",
             GITHUB_RUN_ID="12",
             GITHUB_RUN_ATTEMPT="2",
@@ -118,7 +120,7 @@ output.write_text(json.dumps(dict(name='deps',result='needs_review',diff=[findin
         self.assertEqual(
             manifest,
             dict(
-                repo="example/client",
+                repo="example/project",
                 run=12,
                 attempt=2,
                 pr=17,
@@ -135,12 +137,25 @@ output.write_text(json.dumps(dict(name='deps',result='needs_review',diff=[findin
         self.assertEqual((change["before"], change["after"]), ("parent", "child"))
         self.assertEqual((self.root / "output").read_text().strip(), "preflight=false")
 
-    def test_helper_change_requires_preflight_in_separate_job(self):
-        (self.candidate / "guardrails/deps/dependency.lock").write_text("v2")
+    def assert_preflight(self, path, expected):
+        # Start from the base so this is the only change in the proposed merge.
+        self.git("candidate", "checkout", "-q", self.b)
+        changed = self.candidate / path
+        changed.parent.mkdir(exist_ok=True)
+        changed.write_text("v2")
         self.merge()
         res = self.invoke()
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual((self.root / "output").read_text().strip(), "preflight=true")
+        self.assertEqual((self.root / "output").read_text().strip(), f"preflight={expected}")
+
+    def test_helper_change_requires_preflight_in_separate_job(self):
+        self.assert_preflight("guardrails/deps/dependency.lock", "true")
+
+    def test_guardrail_test_change_requires_preflight(self):
+        self.assert_preflight("guardrails/deps/test", "true")
+
+    def test_matching_application_test_change_does_not_require_preflight(self):
+        self.assert_preflight("tests/test_deps.py", "false")
 
     def test_wrong_parents_and_dirty_inputs_are_rejected_before_collection(self):
         self.pr["head"]["sha"] = self.b
